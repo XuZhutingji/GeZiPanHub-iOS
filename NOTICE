@@ -1,0 +1,8 @@
+GeZi iOS（鸽子下载）
+
+本程序的分享链接解析规则、网盘接口调用方式与多连接下载思路，
+来自开源项目 GeZi-downloader（https://github.com/huaotem-bot/GeZi-downloader，
+作者 huaotem-bot，AGPL-3.0）。
+
+iOS 端的界面与 Swift 实现为本仓库重新编写，未包含上游任何二进制或 C# 源码。
+按 AGPL-3.0 要求，本仓库整体以同一许可发布，完整源码随发行物一并提供。

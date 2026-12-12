@@ -1,0 +1,45 @@
+# Codemagic: build unsigned GeZiPanHub IPA (native SwiftUI)
+# File must live at the repository root. No code signing here:
+# the produced GeZiPanHub.ipa is unsigned and must be signed with the
+# user's own Apple ID (AltStore / Sideloadly) before installing.
+workflows:
+  gezi-panhub-ios-unsigned:
+    name: GeZiPanHub iOS IPA (unsigned)
+    instance_type: mac_mini_m2
+    max_build_duration: 30
+    environment:
+      xcode: latest
+    # No triggering section: builds are started manually from the
+    # Codemagic UI (Start new build) so free minutes are not spent
+    # on every push.
+    scripts:
+      - name: Install app icon
+        script: |
+          base64 -D -i assets/icon-1024.png.b64 -o GeZi/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png
+          ls -lh GeZi/Assets.xcassets/AppIcon.appiconset/
+      - name: Build unsigned .app
+        script: |
+          xcodebuild \
+            -project GeZi.xcodeproj \
+            -scheme GeZi \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
+      - name: Package unsigned IPA
+        script: |
+          APP=$(find build/Build/Products -maxdepth 2 -name '*.app' | head -1)
+          echo "App bundle: $APP"
+          test -n "$APP"
+          rm -rf Payload GeZiPanHub.ipa
+          mkdir Payload
+          cp -R "$APP" Payload/
+          zip -r GeZiPanHub.ipa Payload
+          ls -lh GeZiPanHub.ipa
+    artifacts:
+      - GeZiPanHub.ipa
+      - /tmp/xcodebuild_logs/*.log
