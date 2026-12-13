@@ -27,6 +27,7 @@ struct ParseView: View {
     @State private var loginPan: PanKind = .quark
     /// 已识别但下载还没接入的分享（阿里）：给明确提示并可复制链接
     @State private var recognized: ShareRef?
+    @FocusState private var linkFocused: Bool
 
     private var currentFid: String {
         levels.last?.id ?? "0"
@@ -51,6 +52,7 @@ struct ParseView: View {
                     .padding(.top, 12)
                     .padding(.bottom, 28)
                 }
+                .scrollDismissesKeyboard(.interactively)
 
                 if let toast = toast {
                     VStack {
@@ -106,6 +108,10 @@ struct ParseView: View {
                         Image(systemName: "person.crop.circle")
                     }
                 }
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button("完成") { linkFocused = false }
+                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
                         if let text = UIPasteboard.general.string, !text.isEmpty {
@@ -129,6 +135,7 @@ struct ParseView: View {
                     .foregroundStyle(Theme.ink)
 
                 TextEditor(text: $linkText)
+                    .focused($linkFocused)
                     .frame(height: 74)
                     .font(.system(size: 13))
                     .scrollContentBackground(.hidden)
@@ -407,6 +414,7 @@ struct ParseView: View {
     }
 
     private func analyze() {
+        linkFocused = false
         errorText = nil
         toast = nil
         recognized = nil
@@ -532,6 +540,7 @@ struct ParseView: View {
     }
 
     private func download(_ entry: CloudEntry) {
+        linkFocused = false
         guard let ref = share else { return }
         guard !downloading.contains(entry.id) else { return }
         downloading.append(entry.id)

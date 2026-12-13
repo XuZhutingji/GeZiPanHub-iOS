@@ -34,6 +34,7 @@ final class PanSearchModel: ObservableObject {
     @Published var merged: PanHubMerged = [:]
     @Published var total = 0
     @Published var awaitingFirstChunk = false
+    @Published var diagnostics: PanHubSearchDiagnostics?
 
     private var task: Task<Void, Never>?
     /// 搜索序号（对齐 useSearch.ts 的 searchSeq）：旧请求被取消后
@@ -54,6 +55,7 @@ final class PanSearchModel: ObservableObject {
         }
         self.keyword = keyword
         self.cat = rawCat
+        diagnostics = nil
         completedTaskGidx = []
         paused = false
         run(initialMerged: [:], initialTotal: 0, maxResults: nil, deep: false)
@@ -104,15 +106,21 @@ final class PanSearchModel: ObservableObject {
                     skipTasks: skip,
                     initialTotal: initialTotal,
                     maxResults: maxResults,
-                    initialMerged: initialMerged
-                ) { [weak self] merged in
+                    initialMerged: initialMerged,
+                    onChunk: { [weak self] merged in
                     Task { @MainActor [weak self] in
                         guard let self = self, self.generation == gen else { return }
                         self.merged = merged
                         self.total = PanHubClient.count(merged)
                         self.awaitingFirstChunk = false
                     }
-                }
+                    },
+                    onDiagnostics: { [weak self] diag in
+                    Task { @MainActor [weak self] in
+                        guard let self = self, self.generation == gen else { return }
+                        self.diagnostics = diag
+                    }
+                    })
                 if Task.isCancelled || generation != gen { return }
                 merged = outcome.merged
                 total = PanHubClient.count(outcome.merged)
@@ -162,6 +170,7 @@ struct SearchView: View {
     @State private var expandedTypes: Set<String> = []
     /// 登录后要自动重试的那条结果（对齐 useTransfer 的 401 自动续跑）
     @State private var pendingRetry: (platform: String, item: PanHubLink)?
+    @FocusState private var keywordFocused: Bool
 
     private let initialVisible = 8
 
@@ -179,6 +188,11 @@ struct SearchView: View {
                         } else if model.searched && !model.hasResults && !model.loading {
                             emptyCard
                         }
+                        if let diag = model.diagnostics,
+                           !model.loading, !model.deepLoading,
+                           model.errorText != nil || (model.searched && !model.hasResults) {
+                            diagnosticsCard(diag)
+                        }
                         ForEach(model.orderedTypes, id: \.self) { type in
                             groupCard(type)
                         }
@@ -194,6 +208,7 @@ struct SearchView: View {
                     .padding(.top, 12)
                     .padding(.bottom, 28)
                 }
+                .scrollDismissesKeyboard(.interactively)
 
                 if let toast = toast {
                     VStack {
@@ -215,6 +230,10 @@ struct SearchView: View {
             .navigationTitle("网盘搜索")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button("完成") { keywordFocused = false }
+                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
                         if loggedIn {
@@ -263,6 +282,7 @@ struct SearchView: View {
                         .font(.system(size: 14))
                         .foregroundStyle(Theme.ink3)
                     TextField("搜电影、剧集、资料…", text: $keyword)
+                        .focused($keywordFocused)
                         .font(.system(size: 15))
                         .submitLabel(.search)
                         .onSubmit { submit() }
@@ -330,6 +350,7 @@ struct SearchView: View {
     }
 
     private func submit() {
+        keywordFocused = false
         expandedTypes = []
         model.search(keyword: keyword, cat: cat)
     }
@@ -372,6 +393,19 @@ struct SearchView: View {
                     .font(.system(size: 13))
                     .foregroundStyle(Theme.ink3)
                 Spacer(minLength: 0)
+            }
+        }
+    }
+
+    private func diagnosticsCard(_ diag: PanHubSearchDiagnostics) -> some View {
+        CardBox("搜索诊断（截图发我看这个）") {
+            VStack(alignment: .leading, spacing: 4) {
+                ForEach(Array(diag.lines.enumerated()), id: \.offset) { _, line in
+                    Text(line)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(Theme.ink2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
         }
     }
@@ -548,6 +582,7 @@ struct SearchView: View {
     // MARK: 动作
 
     private func act(platform type: String, item: PanHubLink) {
+        keywordFocused = false
         guard resolvingId == nil else {
             showToast("正在获取其他资源，请稍候", isError: false)
             return

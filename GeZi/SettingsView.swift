@@ -8,7 +8,7 @@ private enum SettingsSheet: String, Identifiable {
 struct SettingsView: View {
     @EnvironmentObject private var center: DownloadCenter
 
-    @AppStorage("gezi.connections") private var connections: Int = 8
+    @AppStorage("gezi.connections") private var connections: Int = 16
     @AppStorage("gezi.cookie") private var cookie: String = ""
 
     @State private var sheet: SettingsSheet?
@@ -61,15 +61,16 @@ struct SettingsView: View {
                         .foregroundStyle(Theme.ink)
                     Spacer()
                     Picker("", selection: $connections) {
-                        Text("2").tag(2)
                         Text("4").tag(4)
                         Text("8").tag(8)
                         Text("16").tag(16)
+                        Text("24").tag(24)
+                        Text("32").tag(32)
                     }
                     .pickerStyle(.segmented)
-                    .frame(width: 200)
+                    .frame(width: 220)
                 }
-                Text("网盘直链一般 8 路最稳，太多会触发 CDN 限速。")
+                Text("网盘多为单连接限速，默认 16 路；速度还慢可试 24/32，网络差时调小更稳。改动对新任务和继续的任务生效。")
                     .font(.system(size: 11.5))
                     .foregroundStyle(Theme.ink3)
             }
@@ -199,6 +200,7 @@ private struct CookieEditor: View {
     @Binding var text: String
     @Environment(\.dismiss) private var dismiss
     @State private var draft = ""
+    @FocusState private var draftFocused: Bool
 
     var body: some View {
         NavigationStack {
@@ -209,6 +211,7 @@ private struct CookieEditor: View {
                         .font(.system(size: 12))
                         .foregroundStyle(Theme.ink3)
                     TextEditor(text: $draft)
+                        .focused($draftFocused)
                         .font(.system(size: 12, design: .monospaced))
                         .scrollContentBackground(.hidden)
                         .padding(10)
@@ -225,6 +228,10 @@ private struct CookieEditor: View {
             .navigationTitle("Cookie")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button("完成") { draftFocused = false }
+                }
                 ToolbarItem(placement: .topBarLeading) {
                     Button("取消") { dismiss() }
                 }
