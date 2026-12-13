@@ -396,8 +396,8 @@ struct SearchView: View {
     private var hintCard: some View {
         CardBox("说明") {
             VStack(alignment: .leading, spacing: 6) {
-                line("· 搜索由 PanHub 聚合提供，夸克 / UC 结果点「解析下载」直接进解析页下载。")
-                line("· 阿里云盘、迅雷云盘的下载还在接入中，现阶段点「复制链接」拿到口令后去对应 App 打开。")
+                line("· 搜索由 PanHub 聚合提供，夸克 / UC / 迅雷结果点「解析下载」直接进解析页下载。")
+                line("· 阿里云盘下载还在接入中，现阶段点「复制链接」拿到口令后去对应 App 打开。")
                 line("· 获取链接需要登录 PanHub（微信关注公众号 + 验证码），点右上角头像登录。")
             }
         }

@@ -24,6 +24,9 @@ struct ParseView: View {
     @State private var toast: String?
     @State private var toastIsError = false
     @State private var showLogin = false
+    @State private var loginPan: PanKind = .quark
+    /// 已识别但下载还没接入的分享（阿里）：给明确提示并可复制链接
+    @State private var recognized: ShareRef?
 
     private var currentFid: String {
         levels.last?.id ?? "0"
@@ -38,6 +41,7 @@ struct ParseView: View {
                     VStack(spacing: 16) {
                         inputCard
                         if let errorText = errorText { errorCard(errorText) }
+                        if let recognized = recognized { recognizedCard(recognized) }
                         if share != nil { shareCard }
                         if !entries.isEmpty { fileList }
                         if share != nil && entries.isEmpty && !busy { emptyCard }
@@ -70,20 +74,34 @@ struct ParseView: View {
             .onAppear { consumeInbox() }
             .onChange(of: inbox.nonce) { _ in consumeInbox() }
             .sheet(isPresented: $showLogin) {
-                LoginSheet(pan: share?.pan ?? .quark) { cookie in
-                    PanAPI.shared.saveCookie(cookie)
-                    if linkText.isEmpty {
-                        showToast("已保存登录 Cookie，再点一次下载即可", isError: false)
-                    } else {
-                        showToast("已登录，正在用账号重新解析…", isError: false)
-                        analyze()
+                if loginPan == .xunlei {
+                    XunleiLoginSheet { cred in
+                        XunleiAPI.shared.saveCredential(cred)
+                        if linkText.isEmpty {
+                            showToast("已保存迅雷登录，再点一次解析即可", isError: false)
+                        } else {
+                            showToast("已登录迅雷，正在重新解析…", isError: false)
+                            analyze()
+                        }
+                    }
+                } else {
+                    LoginSheet(pan: loginPan == .uc ? .uc : .quark) { cookie in
+                        PanAPI.shared.saveCookie(cookie)
+                        if linkText.isEmpty {
+                            showToast("已保存登录 Cookie，再点一次下载即可", isError: false)
+                        } else {
+                            showToast("已登录，正在用账号重新解析…", isError: false)
+                            analyze()
+                        }
                     }
                 }
             }
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    Button {
-                        showLogin = true
+                    Menu {
+                        Button("登录夸克") { loginPan = .quark; showLogin = true }
+                        Button("登录 UC") { loginPan = .uc; showLogin = true }
+                        Button("登录迅雷") { loginPan = .xunlei; showLogin = true }
                     } label: {
                         Image(systemName: "person.crop.circle")
                     }
@@ -106,7 +124,7 @@ struct ParseView: View {
     private var inputCard: some View {
         CardBox {
             VStack(alignment: .leading, spacing: 10) {
-                Text("粘贴夸克 / UC 分享链接")
+                Text("粘贴夸克 / UC / 迅雷 / 阿里分享链接")
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(Theme.ink)
 
@@ -123,7 +141,7 @@ struct ParseView: View {
                     )
 
                 HStack(spacing: 10) {
-                    Text("带提取码的整段文案也能直接粘")
+                    Text("整段分享文案也能直接粘，提取码自动识别（阿里下载接入中）")
                         .font(.system(size: 11))
                         .foregroundStyle(Theme.ink3)
                     Spacer(minLength: 0)
@@ -149,6 +167,47 @@ struct ParseView: View {
                     .foregroundStyle(Theme.ink2)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
+            }
+        }
+    }
+
+    private func recognizedCard(_ ref: ShareRef) -> some View {
+        CardBox {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 8) {
+                    Text(ref.pan.shortTitle)
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(Color(hex: ref.pan.accent))
+                        .clipShape(Capsule())
+                    Text("已识别\(ref.pan.title)链接，下载接入中")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(Theme.ink)
+                    Spacer(minLength: 0)
+                }
+                Text(ref.raw)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(Theme.ink3)
+                    .lineLimit(2)
+                HStack(spacing: 10) {
+                    if !ref.passcode.isEmpty {
+                        Text("提取码 \(ref.passcode)")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(Theme.ink3)
+                    }
+                    Spacer(minLength: 0)
+                    PillButton(text: "复制链接", filled: false) {
+                        var text = ref.raw
+                        if !ref.passcode.isEmpty
+                            && text.range(of: "[?&]pwd=", options: .regularExpression) == nil {
+                            text += "\n提取码：\(ref.passcode)"
+                        }
+                        UIPasteboard.general.string = text
+                        showToast("已复制，去\(ref.pan.title) App 打开即可", isError: false)
+                    }
+                }
             }
         }
     }
@@ -323,10 +382,10 @@ struct ParseView: View {
     private var hintCard: some View {
         CardBox("说明") {
             VStack(alignment: .leading, spacing: 6) {
-                line("· 支持夸克网盘、UC 网盘的分享链接，带提取码也能直接识别。")
-                line("· 免转存直接取直链下载，不占网盘空间；压缩包、视频这类文件需要登录（游客只能直连单张图片）。")
-                line("· 阿里云盘、迅雷云盘的分享需要账号授权，这个版本暂未支持。")
-                line("· 点左上角头像可在 App 内直接登录夸克 / UC，登录后取直链不再受限。")
+                line("· 支持夸克、UC、迅雷的分享链接，整段文案带提取码也能直接识别；阿里下载接入中，识别后可复制链接。")
+                line("· 夸克 / UC 免转存直接取直链；压缩包、视频这类文件需要登录（游客只能直连单张图片）。")
+                line("· 迅雷取直链要先转存到你网盘的 GeZi 文件夹，下载完自动清理；需要先登录迅雷。")
+                line("· 点左上角头像可在 App 内登录对应网盘账号，登录后取直链不再受限。")
             }
         }
     }
@@ -350,19 +409,30 @@ struct ParseView: View {
     private func analyze() {
         errorText = nil
         toast = nil
+        recognized = nil
         guard let ref = PanAPI.shared.parseShare(linkText) else {
-            errorText = "没认出这是哪家的分享链接，请贴含 /s/… 的完整链接"
+            errorText = "没认出这是哪家的分享链接，请贴含 /s/… 的完整链接（夸克 / UC / 迅雷 / 阿里）"
+            return
+        }
+        if ref.pan == .aliyun {
+            recognized = ref
             return
         }
         guard ref.pan.isSupported else {
-            errorText = "\(ref.pan.title) 的分享要先登录账号，这个版本先支持夸克和 UC"
+            errorText = "\(ref.pan.title) 下载接入中，先复制链接去对应 App 打开"
+            recognized = ref
+            return
+        }
+        if ref.pan == .xunlei && !XunleiAPI.shared.isLoggedIn {
+            errorText = "迅雷云盘需要先登录，正在打开登录页…"
+            loginPan = .xunlei
+            showLogin = true
             return
         }
         busy = true
         Task {
             do {
-                let token = try await PanAPI.shared.stoken(for: ref)
-                let result = try await PanAPI.shared.listPage(ref: ref, stoken: token, dirFid: "0", page: 1)
+                let (token, result) = try await loadPage(ref: ref, fid: "0", page: 1)
                 await MainActor.run {
                     share = ref
                     stoken = token
@@ -377,6 +447,11 @@ struct ParseView: View {
                 await MainActor.run {
                     errorText = error.localizedDescription
                     busy = false
+                    if error.localizedDescription.contains("登录") {
+                        loginPan = ref.pan == .xunlei ? .xunlei
+                            : (ref.pan == .uc ? .uc : .quark)
+                        showLogin = true
+                    }
                 }
             }
         }
@@ -394,13 +469,25 @@ struct ParseView: View {
         loadFirstPage(ref: ref, fid: currentFid)
     }
 
+    /// 按网盘分派列目录：迅雷走 XunleiAPI（无 stoken），夸克/UC 走 PanAPI
+    private func loadPage(ref: ShareRef, fid: String, page: Int)
+        async throws -> (String, PanAPI.PageResult) {
+        if ref.pan == .xunlei {
+            let result = try await XunleiAPI.shared.listShare(ref: ref, parentFid: fid)
+            return ("", result)
+        }
+        let token = try await PanAPI.shared.stoken(for: ref)
+        let result = try await PanAPI.shared.listPage(
+            ref: ref, stoken: token, dirFid: fid, page: page)
+        return (token, result)
+    }
+
     private func loadFirstPage(ref: ShareRef, fid: String) {
         busy = true
         errorText = nil
         Task {
             do {
-                let token = try await PanAPI.shared.stoken(for: ref)
-                let result = try await PanAPI.shared.listPage(ref: ref, stoken: token, dirFid: fid, page: 1)
+                let (token, result) = try await loadPage(ref: ref, fid: fid, page: 1)
                 await MainActor.run {
                     stoken = token
                     entries = result.entries
@@ -412,13 +499,18 @@ struct ParseView: View {
                 await MainActor.run {
                     errorText = error.localizedDescription
                     busy = false
+                    if error.localizedDescription.contains("登录") {
+                        loginPan = ref.pan == .xunlei ? .xunlei
+                            : (ref.pan == .uc ? .uc : .quark)
+                        showLogin = true
+                    }
                 }
             }
         }
     }
 
     private func loadMore() {
-        guard let ref = share else { return }
+        guard let ref = share, ref.pan != .xunlei else { return }
         loadingMore = true
         let next = page + 1
         Task {
@@ -447,8 +539,8 @@ struct ParseView: View {
 
         Task {
             do {
-                let info = try await fetchInfo(ref: ref, entry: entry)
-                _ = try await center.create(info: info, ref: ref)
+                let (info, storedId) = try await fetchInfo(ref: ref, entry: entry)
+                _ = try await center.create(info: info, ref: ref, storedId: storedId)
                 await MainActor.run {
                     downloading.removeAll { $0 == entry.id }
                     showToast("已加入下载：\(entry.name)", isError: false)
@@ -458,7 +550,11 @@ struct ParseView: View {
                     downloading.removeAll { $0 == entry.id }
                     let text = error.localizedDescription
                     showToast("下载失败：" + text, isError: true)
-                    if text.contains("登录") { showLogin = true }
+                    if text.contains("登录") {
+                        loginPan = ref.pan == .xunlei ? .xunlei
+                            : (ref.pan == .uc ? .uc : .quark)
+                        showLogin = true
+                    }
                 }
             }
         }
@@ -466,9 +562,16 @@ struct ParseView: View {
 
     /// 取直链。登录态刚换上时，旧的 stoken 是游客身份的，服务端会直接 400/401，
     /// 这里自动换一次新 stoken 再试，用户不用回退重解析。
-    private func fetchInfo(ref: ShareRef, entry: CloudEntry) async throws -> PanAPI.DownloadInfo {
+    private func fetchInfo(ref: ShareRef, entry: CloudEntry)
+        async throws -> (PanAPI.DownloadInfo, String?) {
+        if ref.pan == .xunlei {
+            let fetched = try await XunleiAPI.shared.downloadInfo(ref: ref, entry: entry)
+            return (fetched.info, fetched.storedId)
+        }
         do {
-            return try await PanAPI.shared.downloadInfo(ref: ref, stoken: stoken, entry: entry)
+            let info = try await PanAPI.shared.downloadInfo(
+                ref: ref, stoken: stoken, entry: entry)
+            return (info, nil)
         } catch {
             let text = error.localizedDescription
             let retriable = text.contains("400") || text.contains("401") || text.contains("412")
@@ -491,7 +594,9 @@ struct ParseView: View {
             guard let matched = fresh else {
                 throw PanError(message: "这个文件不在当前目录了（可能分享内容变了），请重新解析")
             }
-            return try await PanAPI.shared.downloadInfo(ref: ref, stoken: token, entry: matched)
+            let info = try await PanAPI.shared.downloadInfo(
+                ref: ref, stoken: token, entry: matched)
+            return (info, nil)
         }
     }
 

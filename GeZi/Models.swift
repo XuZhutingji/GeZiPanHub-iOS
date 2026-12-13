@@ -28,11 +28,11 @@ enum PanKind: String, Codable, CaseIterable, Identifiable {
         }
     }
 
-    /// 只有夸克与 UC 走同一套 ucpro 后端，也就是本项目真正实现的部分。
+    /// 已接入下载的网盘（阿里待移植，识别后先复制链接）。
     var isSupported: Bool {
         switch self {
-        case .quark, .uc: return true
-        default: return false
+        case .quark, .uc, .xunlei: return true
+        case .aliyun: return false
         }
     }
 
@@ -64,6 +64,8 @@ struct CloudEntry: Identifiable, Equatable {
     var size: Int64
     var isDir: Bool
     var token: String       // share_fid_token
+    /// 分享条目自带的直链（迅雷 web_content_link / link.url），无则为空
+    var directUrl: String = ""
 }
 
 // MARK: - 下载任务
@@ -98,6 +100,10 @@ struct DownloadItem: Identifiable, Codable, Equatable {
     var partName: String
     var message: String
     var createdAt: Date
+    /// 来源网盘（PanKind.rawValue），决定下载时带哪家的 Cookie/UA
+    var pan: String?
+    /// 迅雷转存副本 id，下载完成/删除任务时清理；其他盘为 nil
+    var storedId: String?
 
     var doneBytes: Int64 {
         var sum: Int64 = 0

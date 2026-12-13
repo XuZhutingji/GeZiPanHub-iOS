@@ -7,7 +7,8 @@ FILES = ["GeZiApp.swift", "Models.swift", "PanAPI.swift", "Downloader.swift",
          "Theme.swift", "RootView.swift", "ParseView.swift",
          "DownloadsView.swift", "LibraryView.swift", "SettingsView.swift",
          "PreviewView.swift", "LoginSheet.swift",
-         "PanHubAPI.swift", "PanHubLoginSheet.swift", "SearchView.swift"]
+         "PanHubAPI.swift", "PanHubLoginSheet.swift", "SearchView.swift",
+         "XunleiAPI.swift", "XunleiLoginSheet.swift"]
 RESOURCES = ["Assets.xcassets"]
 
 def uid(prefix, i):

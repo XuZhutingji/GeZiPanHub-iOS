@@ -17,9 +17,16 @@ import Security
 // - src/utils/shareText.ts 各盘官方口令格式
 //
 // 本文件是按上述协议用 Swift 原生重写的客户端，不含 PanHub 前端代码。
-// 匿名票据（x-anon-ticket）由 wx-auth SDK 在网页 localStorage 里签发，原生侧
-// 拿不到；参考实现里它本就是 fail-open（拿不到就不带、服务端按策略放行），
-// 这里同样不带，登录后靠 Bearer 识别身份。
+//
+// 匿名票据（x-anon-ticket）是搜索能拿到真实结果的门票：实测不带票据调
+// search.stream，服务端只回「资源已被保护，请在微信小程序内搜索」的占位
+// 结果（pluginCount 0）；带上票据才回真实结果。票据走 wx-auth 官方流程
+// 申请（POST https://wx-auth.shenzjd.com/api/auth/anon，body
+// {"aud":"panhub.shenzjd.com"}，与网页 SDK 的 getOrCreateAnonTicket 同一条
+// 通道），缓存到过期前复用；搜索带 x-anon-ticket 头，transfer 的 payload
+// 带 at 字段（对齐 useSearch.ts / useTransfer.ts）。所有请求带 iPhone
+// Safari UA 与 Referer，否则会被服务端 bot 拦截（403 bot forbidden）。
+// 登录后另带 Bearer 识别身份（获取链接的登录卡点不变）。
 
 enum PanHubError: LocalizedError {
     case authRequired
@@ -154,20 +161,20 @@ struct PanHubPlatform {
 
 // MARK: - 点击一条结果做什么
 //
-// 后续阶段接入阿里/迅雷下载时，只改这里的映射：把对应平台从
-// .copyOnly 切到 .parseDownload，搜索页与解析页的衔接不用动。
+// 阿里下载接入时只改这里的映射：把 aliyun 从 .copyOnly 切到
+// .parseDownload，搜索页与解析页的衔接不用动。
 
 enum PanHubAction {
-    /// 换回分享链接后直接喂给现有解析流程（夸克 / UC 已打通）
+    /// 换回分享链接后直接喂给解析流程（夸克 / UC / 迅雷已打通）
     case parseDownload
     /// 先只能复制链接；reason 会显示在按钮旁（如「下载接入中」）
     case copyOnly(reason: String?)
 
     static func of(platform type: String) -> PanHubAction {
         switch type {
-        case "quark", "uc":
+        case "quark", "uc", "xunlei":
             return .parseDownload
-        case "aliyun", "xunlei":
+        case "aliyun":
             return .copyOnly(reason: "下载接入中")
         default:
             return .copyOnly(reason: nil)
@@ -246,6 +253,31 @@ enum PanHubTokenStore {
     }
 }
 
+// MARK: - 匿名票据存储（非登录凭证，UserDefaults 即可）
+
+enum PanHubAnonStore {
+    private static let ticketKey = "gezi.panhub.anonTicket"
+    private static let expKey = "gezi.panhub.anonExp"
+
+    /// 未过期（留 60 秒余量）的缓存票据；过期或没有返回 nil。
+    static var cached: String? {
+        let exp = UserDefaults.standard.double(forKey: expKey)
+        guard exp > Date().timeIntervalSince1970 + 60 else { return nil }
+        let ticket = UserDefaults.standard.string(forKey: ticketKey) ?? ""
+        return ticket.isEmpty ? nil : ticket
+    }
+
+    static func save(ticket: String, expiresIn: TimeInterval) {
+        UserDefaults.standard.set(ticket, forKey: ticketKey)
+        UserDefaults.standard.set(Date().timeIntervalSince1970 + expiresIn, forKey: expKey)
+    }
+
+    static func clear() {
+        UserDefaults.standard.removeObject(forKey: ticketKey)
+        UserDefaults.standard.removeObject(forKey: expKey)
+    }
+}
+
 // MARK: - 客户端
 
 final class PanHubClient {
@@ -255,6 +287,11 @@ final class PanHubClient {
     /// 官方服务地址（src/config.ts 写死，换地址绕不过登录校验）
     static let apiBase = "https://panhub.shenzjd.com/api"
     static let siteURL = URL(string: "https://panhub.shenzjd.com/")!
+    /// wx-auth 公共登录服务（src/config.ts 的 WX_AUTH_API_BASE），匿名票据也从这里签发
+    static let wxAuthBase = "https://wx-auth.shenzjd.com"
+    /// 无浏览器 UA 会被服务端判 bot 直接 403，统一伪装 iPhone Safari
+    static let browserUA = "Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) "
+        + "AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Mobile/15E148 Safari/604.1"
 
     /// 每轮搜索的累计结果上限（与后端默认一致，达到后出现「继续搜索」）
     static let maxResultsPerRound = 90
@@ -276,6 +313,65 @@ final class PanHubClient {
         if let token = PanHubTokenStore.token {
             req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         }
+    }
+
+    /// 所有 PanHub / wx-auth 请求的公共头：浏览器 UA + 来源站，
+    /// 缺了会被 bot 拦截（403 bot forbidden）。
+    private func applyBrowserHeaders(_ req: inout URLRequest) {
+        req.setValue(Self.browserUA, forHTTPHeaderField: "User-Agent")
+        req.setValue("https://panhub.shenzjd.com/", forHTTPHeaderField: "Referer")
+        req.setValue("https://panhub.shenzjd.com", forHTTPHeaderField: "Origin")
+        req.setValue("zh-CN,zh;q=0.9", forHTTPHeaderField: "Accept-Language")
+    }
+
+    // MARK: 匿名票据
+
+    private struct AnonResponse: Decodable {
+        var ticket: String?
+        var expiresIn: Double?
+    }
+
+    /// 取匿名票据：缓存未过期直接复用；force 时先清缓存再申请新票。
+    /// 申请失败返回 nil（搜索仍会发出，占位结果会被识别并提示登录）。
+    func anonTicket(forceRefresh: Bool = false) async -> String? {
+        if forceRefresh { PanHubAnonStore.clear() }
+        if let cached = PanHubAnonStore.cached { return cached }
+
+        var req = URLRequest(url: URL(string: Self.wxAuthBase + "/api/auth/anon")!)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+        applyBrowserHeaders(&req)
+        req.httpBody = try? JSONSerialization.data(
+            withJSONObject: ["aud": "panhub.shenzjd.com"], options: [])
+
+        guard let (data, response) = try? await session.data(for: req),
+              let http = response as? HTTPURLResponse, http.statusCode == 200,
+              let resp = try? JSONDecoder().decode(AnonResponse.self, from: data),
+              let ticket = resp.ticket, !ticket.isEmpty else {
+            return nil
+        }
+        PanHubAnonStore.save(ticket: ticket, expiresIn: resp.expiresIn ?? 3600)
+        return ticket
+    }
+
+    /// 服务端在无票据/票据失效时下发的占位结果，绝不能当真实结果展示。
+    static func isPlaceholder(_ item: PanHubLink) -> Bool {
+        (item.note ?? "").contains("资源已被保护")
+    }
+
+    /// 剔除占位条目，返回 (干净结果, 是否见过占位)。
+    static func stripPlaceholders(_ merged: PanHubMerged) -> (PanHubMerged, Bool) {
+        var saw = false
+        var out: PanHubMerged = [:]
+        for (type, items) in merged {
+            let kept = items.filter { item in
+                if isPlaceholder(item) { saw = true; return false }
+                return true
+            }
+            if !kept.isEmpty { out[type] = kept }
+        }
+        return (out, saw)
     }
 
     // MARK: 搜索（SSE，GET /api/search.stream）
@@ -304,6 +400,44 @@ final class PanHubClient {
                 maxResults: Int?,
                 initialMerged: PanHubMerged,
                 onChunk: @escaping (PanHubMerged) -> Void) async throws -> SearchOutcome {
+        // 先带缓存票据搜；见到占位结果说明票据失效/没带上，
+        // 清缓存换新票重试一次；仍占位则提示登录，绝不展示占位。
+        let ticket = await anonTicket()
+        let first = try await searchOnce(keyword: keyword, cat: cat,
+                                         skipTasks: skipTasks,
+                                         initialTotal: initialTotal,
+                                         maxResults: maxResults,
+                                         initialMerged: initialMerged,
+                                         anonTicket: ticket,
+                                         onChunk: onChunk)
+        if !first.sawPlaceholder { return first.outcome }
+
+        let fresh = await anonTicket(forceRefresh: true)
+        if fresh == nil || fresh == ticket {
+            throw PanHubError.message("搜索结果被服务端保护了，请点右上角头像登录 PanHub 后再搜")
+        }
+        let second = try await searchOnce(keyword: keyword, cat: cat,
+                                          skipTasks: skipTasks,
+                                          initialTotal: initialTotal,
+                                          maxResults: maxResults,
+                                          initialMerged: initialMerged,
+                                          anonTicket: fresh,
+                                          onChunk: onChunk)
+        if second.sawPlaceholder {
+            throw PanHubError.message("搜索结果被服务端保护了，请点右上角头像登录 PanHub 后再搜")
+        }
+        return second.outcome
+    }
+
+    private func searchOnce(keyword: String,
+                            cat: String,
+                            skipTasks: [Int],
+                            initialTotal: Int,
+                            maxResults: Int?,
+                            initialMerged: PanHubMerged,
+                            anonTicket: String?,
+                            onChunk: @escaping (PanHubMerged) -> Void)
+        async throws -> (outcome: SearchOutcome, sawPlaceholder: Bool) {
         var comps = URLComponents(string: Self.apiBase + "/search.stream")!
         var items = [URLQueryItem(name: "kw", value: keyword)]
         if !cat.isEmpty { items.append(URLQueryItem(name: "cat", value: cat)) }
@@ -322,6 +456,10 @@ final class PanHubClient {
 
         var req = URLRequest(url: url)
         req.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+        applyBrowserHeaders(&req)
+        if let anonTicket = anonTicket {
+            req.setValue(anonTicket, forHTTPHeaderField: "x-anon-ticket")
+        }
         applyAuth(&req)
 
         let (bytes, response) = try await session.bytes(for: req)
@@ -343,6 +481,7 @@ final class PanHubClient {
 
         var eventName = "message"
         var dataText = ""
+        var sawPlaceholder = false
 
         func flushEvent() throws -> Bool {
             // 返回 true 表示流应结束（done / error）
@@ -358,14 +497,20 @@ final class PanHubClient {
             switch eventName {
             case "chunk":
                 if let merged = payload.merged {
-                    current = fresh ? merged : Self.merge(current, merged)
+                    let (clean, saw) = Self.stripPlaceholders(merged)
+                    if saw { sawPlaceholder = true }
+                    current = fresh ? clean : Self.merge(current, clean)
                     fresh = false
                     onChunk(current)
                 }
                 return false
             case "done":
-                if let merged = payload.merged, fresh || !merged.isEmpty {
-                    current = fresh ? merged : Self.merge(current, merged)
+                if let merged = payload.merged {
+                    let (clean, saw) = Self.stripPlaceholders(merged)
+                    if saw { sawPlaceholder = true }
+                    if fresh || !clean.isEmpty {
+                        current = fresh ? clean : Self.merge(current, clean)
+                    }
                 }
                 fresh = false
                 completed = payload.completedIndices ?? []
@@ -395,9 +540,10 @@ final class PanHubClient {
         }
         _ = try flushEvent()
 
-        return SearchOutcome(merged: current,
-                             completedIndices: completed,
-                             reachedLimit: reachedLimit)
+        let outcome = SearchOutcome(merged: current,
+                                    completedIndices: completed,
+                                    reachedLimit: reachedLimit)
+        return (outcome, sawPlaceholder)
     }
 
     /// 按类型合并、按 tid||url 去重（src/utils/merge.ts）
@@ -464,11 +610,16 @@ final class PanHubClient {
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Accept")
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        applyBrowserHeaders(&req)
         applyAuth(&req)
 
-        // 有 tid 走转存；没有 tid 把 url 交给服务端统一交付（不走本地旁路）
-        let payload: [String: String] = item.tid.map { ["id": $0] }
+        // 有 tid 走转存；没有 tid 把 url 交给服务端统一交付（不走本地旁路）。
+        // payload 带 at 匿名票据（对齐 useTransfer.ts），验签后服务端沉淀绑定。
+        var payload: [String: String] = item.tid.map { ["id": $0] }
             ?? ["url": item.url, "name": item.title]
+        if let ticket = await anonTicket() {
+            payload["at"] = ticket
+        }
         req.httpBody = try JSONSerialization.data(withJSONObject: payload, options: [])
 
         let (data, response) = try await session.data(for: req)

@@ -17,6 +17,18 @@ struct PanProfile {
 
     static func of(_ kind: PanKind) -> PanProfile {
         switch kind {
+        case .xunlei:
+            // 迅雷接口走 XunleiAPI，这里只给下载中心提供 UA/Referer
+            return PanProfile(
+                apiBase: XunleiConst.apiBase,
+                pr: "",
+                referer: XunleiConst.referer,
+                origin: XunleiConst.origin,
+                userAgent: XunleiConst.apiUA,
+                secChUa: nil,
+                clientVersion: XunleiConst.clientVersion,
+                clientSys: ""
+            )
         case .uc:
             return PanProfile(
                 apiBase: "https://pc-api.uc.cn",
@@ -97,26 +109,48 @@ final class PanAPI {
 
     // MARK: 链接解析
 
+    /// 从整段分享文案里认出四家的分享链接与提取码。
+    ///
+    /// 规则对齐上游 ShareUrlParser.cs 并补齐真机实测的坑：
+    /// - 文案里链接前后都有话（「我用夸克分享了…链接：…提取码：…」），
+    ///   先把所有 URL 抠出来，取第一条已知网盘 host 的；旧实现按
+    ///   「第二个 http」截断，链接前的文案会让它把链接本身截没。
+    /// - 迅雷分享 ID 带连字符/下划线（形如 VP8h-oL2-rssBLkfWQEdZPMnA1），
+    ///   字符集必须含 -_，否则认不出是哪家。
+    /// - 提取码先看链接里的 pwd= 参数，再看文案里的
+    ///   提取码/密码/访问码/口令：xxxx（负向后顾防把分享 ID 里的 pwd 当提取码）。
     func parseShare(_ text: String) -> ShareRef? {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty { return nil }
 
-        var pieces = trimmed
-        if let second = pieces.range(of: "http", range: pieces.index(after: pieces.startIndex)..<pieces.endIndex) {
-            pieces = String(pieces[..<second.lowerBound])
+        // 抠出文案里的全部 URL（中文标点/括号不算 URL 的一部分）
+        var urls: [String] = []
+        if let re = try? NSRegularExpression(
+            pattern: "https?://[^\\s，。；、）】」』\"'<>]+") {
+            let ns = trimmed as NSString
+            for match in re.matches(in: trimmed, options: [],
+                                    range: NSRange(location: 0, length: ns.length)) {
+                var u = ns.substring(with: match.range)
+                while let last = u.last, ".,;:!?，。；：！？".contains(last) {
+                    u = String(u.dropLast())
+                }
+                urls.append(u)
+            }
         }
-        let lower = pieces.lowercased()
+        // 没写协议头时（pan.quark.cn/s/xxxx）整段当链接看
+        if urls.isEmpty { urls = [trimmed] }
 
-        let pan: PanKind
-        if lower.contains("quark.cn") {
-            pan = .quark
-        } else if lower.contains("drive.uc.cn") || lower.contains("uc.cn") {
-            pan = .uc
-        } else if lower.contains("aliyundrive.com") || lower.contains("alipan.com") {
-            pan = .aliyun
-        } else if lower.contains("xunlei.com") {
-            pan = .xunlei
-        } else {
+        func kind(of url: String) -> PanKind? {
+            let lower = url.lowercased()
+            if lower.contains("quark.cn") { return .quark }
+            if lower.contains("drive.uc.cn") || lower.contains("uc.cn") { return .uc }
+            if lower.contains("aliyundrive.com") || lower.contains("alipan.com") { return .aliyun }
+            if lower.contains("xunlei.com") { return .xunlei }
+            return nil
+        }
+
+        guard let link = urls.first(where: { kind(of: $0) != nil }),
+              let pan = kind(of: link) else {
             return nil
         }
 
@@ -124,26 +158,30 @@ final class PanAPI {
         switch pan {
         case .quark, .uc: idPattern = "/s/([A-Za-z0-9]{8,24})"
         case .aliyun: idPattern = "/s/([A-Za-z0-9]{8,16})"
-        case .xunlei: idPattern = "/s/([A-Za-z0-9]{16,40})"
+        case .xunlei: idPattern = "/s/([A-Za-z0-9_-]{16,40})"
         }
-
-        var pwdId = PanAPI.firstGroup(idPattern, pieces) ?? ""
-        if let cut = pwdId.range(of: "http") {
-            pwdId = String(pwdId[..<cut.lowerBound])
+        var pwdId = PanAPI.firstGroup(idPattern, link) ?? ""
+        while pwdId.hasSuffix("-") || pwdId.hasSuffix("_") {
+            pwdId = String(pwdId.dropLast())
         }
         if pwdId.isEmpty { return nil }
 
-        var passcode = PanAPI.firstGroup("pwd=([A-Za-z0-9]+)", pieces) ?? ""
+        var passcode = PanAPI.firstGroup("[?&]pwd=([A-Za-z0-9]+)", link) ?? ""
         if passcode.isEmpty {
-            passcode = PanAPI.firstGroup("(?:提取码|提取碼|密码|密碼|访问码|訪問碼)\\s*[=:：]?\\s*([A-Za-z0-9]{1,12})", pieces) ?? ""
+            passcode = PanAPI.firstGroup(
+                "(?<![/A-Za-z0-9])(?:提取码|提取碼|密码|密碼|访问码|訪問碼|口令|pwd|PWD|Pwd)\\s*[=:：]?\\s*([A-Za-z0-9]{1,12})",
+                trimmed) ?? ""
         }
 
         var startFid = "0"
-        if let fid = PanAPI.firstGroup("/([A-Za-z0-9]{32})(?:-[^/?#]*)?", pieces), fid != pwdId {
+        if pan == .quark || pan == .uc,
+           let fid = PanAPI.firstGroup("/([A-Za-z0-9]{32})(?:-[^/?#]*)?", link),
+           fid != pwdId {
             startFid = fid
         }
 
-        return ShareRef(pan: pan, pwdId: pwdId, passcode: passcode, startFid: startFid, raw: pieces)
+        return ShareRef(pan: pan, pwdId: pwdId, passcode: passcode,
+                        startFid: startFid, raw: link)
     }
 
     private static func firstGroup(_ pattern: String, _ text: String) -> String? {

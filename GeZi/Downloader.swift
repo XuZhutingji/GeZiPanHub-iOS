@@ -85,7 +85,8 @@ final class DownloadCenter: NSObject, ObservableObject {
     // MARK: 对外操作
 
     @MainActor
-    func create(info: PanAPI.DownloadInfo, ref: ShareRef) async throws -> UUID {
+    func create(info: PanAPI.DownloadInfo, ref: ShareRef,
+                storedId: String? = nil) async throws -> UUID {
         let profile = PanProfile.of(ref.pan)
         let probe = try? await probe(urlString: info.url, profile: profile)
         let supportsRange = probe?.supportsRange ?? false
@@ -108,7 +109,9 @@ final class DownloadCenter: NSObject, ObservableObject {
             status: .waiting,
             partName: partName,
             message: "",
-            createdAt: Date()
+            createdAt: Date(),
+            pan: ref.pan.rawValue,
+            storedId: storedId
         )
         items.insert(item, at: 0)
         rawProgress[item.id] = 0
@@ -139,6 +142,7 @@ final class DownloadCenter: NSObject, ObservableObject {
         cancelTasks(of: id)
         closeHandle(id)
         if let index = items.firstIndex(where: { $0.id == id }) {
+            cleanupStoredCopy(items[index])
             let part = partsDir.appendingPathComponent(items[index].partName)
             try? FileManager.default.removeItem(at: part)
             items.remove(at: index)
@@ -152,6 +156,14 @@ final class DownloadCenter: NSObject, ObservableObject {
     func clearFinished() {
         let finished = items.filter { $0.status == .finished }
         for item in finished { remove(id: item.id) }
+    }
+
+    /// 清理迅雷为取直链转存的副本（完成/删除任务时）。
+    /// 失败不清理：续传还要靠源文件回源，删了就下不动了。
+    private func cleanupStoredCopy(_ item: DownloadItem) {
+        guard item.pan == PanKind.xunlei.rawValue,
+              let storedId = item.storedId, !storedId.isEmpty else { return }
+        Task { await XunleiAPI.shared.cleanupStored([storedId]) }
     }
 
     // MARK: 规划
@@ -195,8 +207,11 @@ final class DownloadCenter: NSObject, ObservableObject {
         req.setValue("bytes=0-0", forHTTPHeaderField: "Range")
         req.setValue(profile.userAgent, forHTTPHeaderField: "User-Agent")
         req.setValue(profile.referer, forHTTPHeaderField: "Referer")
-        let cookie = PanAPI.shared.cookieText
-        if !cookie.isEmpty { req.setValue(cookie, forHTTPHeaderField: "Cookie") }
+        // Cookie 是夸克/UC 的登录态，迅雷直链不带（带错身份反而被拦）
+        if profile.apiBase != XunleiConst.apiBase {
+            let cookie = PanAPI.shared.cookieText
+            if !cookie.isEmpty { req.setValue(cookie, forHTTPHeaderField: "Cookie") }
+        }
         req.timeoutInterval = 20
         let (_, response) = try await DownloadCenter.probeSession.data(for: req)
         guard let http = response as? HTTPURLResponse else { return ProbeResult(total: 0, supportsRange: false) }
@@ -259,8 +274,10 @@ final class DownloadCenter: NSObject, ObservableObject {
         var req = URLRequest(url: url)
         req.setValue(item.userAgent, forHTTPHeaderField: "User-Agent")
         req.setValue(item.referer, forHTTPHeaderField: "Referer")
-        let cookie = PanAPI.shared.cookieText
-        if !cookie.isEmpty { req.setValue(cookie, forHTTPHeaderField: "Cookie") }
+        if item.pan != PanKind.xunlei.rawValue {
+            let cookie = PanAPI.shared.cookieText
+            if !cookie.isEmpty { req.setValue(cookie, forHTTPHeaderField: "Cookie") }
+        }
         req.timeoutInterval = 30
         if seg.end >= 0 {
             req.setValue("bytes=\(seg.start + seg.done)-\(seg.end)", forHTTPHeaderField: "Range")
@@ -285,6 +302,9 @@ final class DownloadCenter: NSObject, ObservableObject {
             try FileManager.default.moveItem(at: partURL, to: target)
             items[index].status = .finished
             items[index].message = ""
+            // 下载完成才清理迅雷转存副本：提前删会让 CDN 回源 503
+            cleanupStoredCopy(items[index])
+            items[index].storedId = nil
             rawProgress[id] = items[index].totalBytes > 0 ? items[index].totalBytes : items[index].doneBytes
         } catch {
             items[index].status = .failed

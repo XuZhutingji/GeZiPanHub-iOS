@@ -22,7 +22,9 @@
 		AA0000000000000000000013 /* PanHubAPI.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000000000000000000013 /* PanHubAPI.swift */; };
 		AA0000000000000000000014 /* PanHubLoginSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000000000000000000014 /* PanHubLoginSheet.swift */; };
 		AA0000000000000000000015 /* SearchView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000000000000000000015 /* SearchView.swift */; };
-		AA0000000000000000000016 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = BB0000000000000000000016 /* Assets.xcassets */; };
+		AA0000000000000000000016 /* XunleiAPI.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000000000000000000016 /* XunleiAPI.swift */; };
+		AA0000000000000000000017 /* XunleiLoginSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000000000000000000017 /* XunleiLoginSheet.swift */; };
+		AA0000000000000000000018 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = BB0000000000000000000018 /* Assets.xcassets */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -41,7 +43,9 @@
 		BB0000000000000000000013 /* PanHubAPI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PanHubAPI.swift; sourceTree = "<group>"; };
 		BB0000000000000000000014 /* PanHubLoginSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PanHubLoginSheet.swift; sourceTree = "<group>"; };
 		BB0000000000000000000015 /* SearchView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SearchView.swift; sourceTree = "<group>"; };
-		BB0000000000000000000016 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		BB0000000000000000000016 /* XunleiAPI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = XunleiAPI.swift; sourceTree = "<group>"; };
+		BB0000000000000000000017 /* XunleiLoginSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = XunleiLoginSheet.swift; sourceTree = "<group>"; };
+		BB0000000000000000000018 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		BB0000000000000000000090 /* GeZi.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = GeZi.app; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
@@ -82,7 +86,9 @@
 				BB0000000000000000000013 /* PanHubAPI.swift */,
 				BB0000000000000000000014 /* PanHubLoginSheet.swift */,
 				BB0000000000000000000015 /* SearchView.swift */,
-				BB0000000000000000000016 /* Assets.xcassets */,
+				BB0000000000000000000016 /* XunleiAPI.swift */,
+				BB0000000000000000000017 /* XunleiLoginSheet.swift */,
+				BB0000000000000000000018 /* Assets.xcassets */,
 			);
 			path = GeZi;
 			sourceTree = "<group>";
@@ -154,7 +160,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				AA0000000000000000000016 /* Assets.xcassets in Resources */,
+				AA0000000000000000000018 /* Assets.xcassets in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -180,6 +186,8 @@
 				AA0000000000000000000013 /* PanHubAPI.swift in Sources */,
 				AA0000000000000000000014 /* PanHubLoginSheet.swift in Sources */,
 				AA0000000000000000000015 /* SearchView.swift in Sources */,
+				AA0000000000000000000016 /* XunleiAPI.swift in Sources */,
+				AA0000000000000000000017 /* XunleiLoginSheet.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
